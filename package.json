@@ -18,8 +18,8 @@
     "test": "jest",
     "test:coverage": "jest --coverage",
     "analyse-code": "sonar-scanner",
-    "prepublishOnly": "[ ! -d node_modules ] && npm install; tsc",
-    "postpublish": "rm -rf lib"
+    "prepack": "[ ! -d node_modules ] && npm install; tsc",
+    "postpack": "rm -rf lib"
   },
   "repository": {
     "type": "git",
