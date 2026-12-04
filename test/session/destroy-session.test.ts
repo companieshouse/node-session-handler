@@ -100,4 +100,27 @@ describe("destroySession", () => {
             expect(redis.del).toHaveBeenCalledWith(cookie.sessionId);
         });
     });
+
+    describe("when there is no valid session cookie", () => {
+        it("should clear the cookie without touching Redis when there is no session cookie", async () => {
+            const redis = { del: jest.fn() };
+            const request = { cookies: {} } as unknown as Request;
+            const response = buildResponse();
+
+            await destroySession(request, response, new SessionStore(redis as unknown as Redis), config);
+
+            expect(redis.del).not.toHaveBeenCalled();
+            expect(response.clearCookie).toHaveBeenCalledWith("__SID", { domain: "chs.local", path: "/" });
+        });
+
+        it("should not delete anything from Redis when the session cookie signature is invalid", async () => {
+            const redis = { del: jest.fn() };
+            const forgedCookie = Cookie.createNew("a-different-secret-that-is-long-enough");
+            const request = { cookies: { [config.cookieName]: forgedCookie.value } } as unknown as Request;
+
+            await destroySession(request, buildResponse(), new SessionStore(redis as unknown as Redis), config);
+
+            expect(redis.del).not.toHaveBeenCalled();
+        });
+    });
 });

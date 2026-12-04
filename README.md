@@ -86,6 +86,32 @@ There is also an option to have not authenticated sessions without sign-in info.
 
 To enable support for non authenticated sessions pass `true` as a last argument to the middleware factory function e.g. `SessionMiddleware(config, sessionStore, true)`.
 
+### destroySession
+
+`destroySession(request, response, sessionStore, cookieConfig): Promise<void>` signs a user out on the server side. It:
+
+1. deletes the ZXS entry referenced by the session's `.zxs_key` (if present)
+2. deletes the session from the session store
+3. clears the session cookie using the same domain and path it was set with
+4. removes `request.session`, so `SessionMiddleware` does not store it again at the end of the request
+
+Use the same `cookieConfig` and `sessionStore` that were passed to `SessionMiddleware`.
+
+If there is no valid, correctly signed session cookie, nothing is deleted from the store but the cookie is still cleared.
+
+If deletion fails, the cookie is still cleared and `request.session` is still removed, but the promise rejects with a `DeletionError`. Callers should handle the error rather than treating the user as fully signed out.
+
+```javascript
+app.get("/signout", async (req, res, next) => {
+    try {
+        await destroySession(req, res, sessionStore, cookieConfig);
+        res.redirect("/");
+    } catch (err) {
+        next(err);
+    }
+});
+```
+
 ### EnsureSessionCookiePresentMiddleware
 
 Convenient Express middleware function which ensures requests contain the
