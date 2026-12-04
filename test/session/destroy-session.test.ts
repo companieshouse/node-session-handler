@@ -30,4 +30,14 @@ describe("destroySession", () => {
 
         sessionStore.received().delete(Arg.is((c: Cookie) => c.sessionId === cookie.sessionId));
     });
+
+    it("should clear the session cookie using the same domain and path it was set with", async () => {
+        const sessionStore = Substitute.for<SessionStore>();
+        sessionStore.delete(Arg.any()).returns(Promise.resolve());
+        const response = buildResponse();
+
+        await destroySession(buildRequest(), response, sessionStore, config);
+
+        expect(response.clearCookie).toHaveBeenCalledWith("__SID", { domain: "chs.local", path: "/" });
+    });
 });
