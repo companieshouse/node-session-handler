@@ -1,9 +1,11 @@
 import { Arg, Substitute } from "@fluffy-spoon/substitute";
 import { Request, Response } from "express";
+import { Redis } from "ioredis";
 import { CookieConfig, Session, SessionStore } from "../../src";
 import { destroySession } from "../../src/session/DestroySession";
 import { SessionKey } from "../../src/session/keys/SessionKey";
 import { Cookie } from "../../src/session/model/Cookie";
+import { DeletionError } from "../../src/session/store/SessionStoreErrors";
 
 describe("destroySession", () => {
     const config: CookieConfig = {
@@ -13,9 +15,9 @@ describe("destroySession", () => {
     };
     const cookie = Cookie.createNew(config.cookieSecret);
 
-    const buildRequest = (): Request => ({
+    const buildRequest = (zxsKey?: string): Request => ({
         cookies: { [config.cookieName]: cookie.value },
-        session: new Session({ [SessionKey.Id]: cookie.sessionId })
+        session: new Session({ [SessionKey.Id]: cookie.sessionId, [SessionKey.ZXSKey]: zxsKey })
     } as unknown as Request);
 
     const buildResponse = (): Response => ({
@@ -39,5 +41,63 @@ describe("destroySession", () => {
         await destroySession(buildRequest(), response, sessionStore, config);
 
         expect(response.clearCookie).toHaveBeenCalledWith("__SID", { domain: "chs.local", path: "/" });
+    });
+
+    it("should remove the session from the request so the middleware cannot save it again", async () => {
+        const sessionStore = Substitute.for<SessionStore>();
+        sessionStore.delete(Arg.any()).returns(Promise.resolve());
+        const request = buildRequest();
+
+        await destroySession(request, buildResponse(), sessionStore, config);
+
+        expect(request.session).toBeUndefined();
+    });
+
+    describe("ZXS key", () => {
+        const buildRedis = () => ({ del: jest.fn().mockResolvedValue(1) });
+
+        it("should delete the ZXS key before deleting the session when the session has one", async () => {
+            const redis = buildRedis();
+            const sessionStore = new SessionStore(redis as unknown as Redis);
+
+            await destroySession(buildRequest("zxs-key-hash"), buildResponse(), sessionStore, config);
+
+            expect(redis.del).toHaveBeenNthCalledWith(1, "zxs-key-hash");
+            expect(redis.del).toHaveBeenNthCalledWith(2, cookie.sessionId);
+        });
+
+        it("should only delete the session when the session has no ZXS key", async () => {
+            const redis = buildRedis();
+            const sessionStore = new SessionStore(redis as unknown as Redis);
+
+            await destroySession(buildRequest(), buildResponse(), sessionStore, config);
+
+            expect(redis.del).toHaveBeenCalledTimes(1);
+            expect(redis.del).toHaveBeenCalledWith(cookie.sessionId);
+        });
+    });
+
+    describe("when Redis fails", () => {
+        it("should reject but still clear the cookie and remove the session from the request when the session cannot be deleted", async () => {
+            const redis = { del: jest.fn().mockRejectedValue(new Error("Redis down")) };
+            const sessionStore = new SessionStore(redis as unknown as Redis);
+            const request = buildRequest();
+            const response = buildResponse();
+
+            await expect(destroySession(request, response, sessionStore, config)).rejects.toBeInstanceOf(DeletionError);
+
+            expect(response.clearCookie).toHaveBeenCalledWith("__SID", { domain: "chs.local", path: "/" });
+            expect(request.session).toBeUndefined();
+        });
+
+        it("should still delete the session but reject when the ZXS key cannot be deleted", async () => {
+            const redis = { del: jest.fn().mockRejectedValueOnce(new Error("Redis down")).mockResolvedValueOnce(1) };
+            const sessionStore = new SessionStore(redis as unknown as Redis);
+
+            await expect(destroySession(buildRequest("zxs-key-hash"), buildResponse(), sessionStore, config))
+                .rejects.toBeInstanceOf(DeletionError);
+
+            expect(redis.del).toHaveBeenCalledWith(cookie.sessionId);
+        });
     });
 });
